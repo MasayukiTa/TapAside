@@ -5,10 +5,10 @@ Auto-tap macOS windows in the background without stealing your cursor. Designed 
 ## Features
 
 - **Background input:** Sends taps and gestures without moving your real mouse cursor or switching the front app, so you can keep using your Mac while it runs. For apps that ignore background input, **Compatibility** mode moves the cursor only at the moment of each tap and puts it back.
-- **Made for iPhone Mirroring and any macOS window:** Works on any app window and is tailored for controlling your iPhone through iPhone Mirroring.
-- **Window-anchored tap points:** White numbered circles stick to the window they are placed on, follow window moves and resizes (scaling with window size in iPhone Mirroring), and keep tapping that window even when other windows cover it.
+- **Made for iPhone Mirroring and any macOS window:** Works with regular macOS app windows and is designed especially for controlling your iPhone through iPhone Mirroring.
+- **Window-anchored tap points:** White numbered circles stick to the window they are placed on, follow window moves and resizes (scaling with window size in iPhone Mirroring), and keep tapping that window even when other windows cover it (Background mode; in Compatibility mode the spot must be visible).
 - **Four per-circle actions:** Configure each circle as **Tap**, **Hold** (long press), **Swipe** (press-drag), or **Scroll** (two-finger scroll), with an optional **Then wait** pause to build timed sequences.
-- **Two control panels + menu bar:** Switch between a thin vertical Compact strip and an Expanded view with full settings, or control runs and presets from the menu bar.
+- **Two control panels + menu bar:** Switch between a thin vertical Compact view and an Expanded view with full settings, or control runs and presets from the menu bar.
 - **Live edits while paused:** Reposition circles or end rings, add or remove circles, and change actions or run settings while paused, then resume without losing completed taps.
 - **Presets:** Save, load, overwrite, and delete named setups of circles and settings.
 - **Bilingual UI:** English and Japanese interface that follows your macOS preferred language.
@@ -16,6 +16,7 @@ Auto-tap macOS windows in the background without stealing your cursor. Designed 
 ## Requirements
 
 - macOS 14 or later
+- iPhone Mirroring itself requires macOS 15 or later and a supported Mac and iPhone (Apple's requirement)
 - Intel or Apple silicon Mac
 
 ## Install
@@ -48,7 +49,7 @@ TapAside requires Accessibility permission so it can send input to other app win
 - Tap points appear as white numbered circles.
 - Click `+` to add a circle and drag it onto the target window.
 - Click a circle to select it, then click `−` to remove it (or click the trash button in Expanded view to remove all circles).
-- Each circle remembers its position inside the window it is placed on and moves with the window if you drag or resize it (in iPhone Mirroring, positions scale with the window size). Taps still go to that window even if other windows cover it.
+- Each circle remembers its position inside the window it is placed on and moves with the window if you drag or resize it (in iPhone Mirroring, positions scale with the window size). Taps still go to that window even if other windows cover it (Background mode; in Compatibility mode the spot must be visible).
 
 ### Choose actions per circle
 
@@ -64,21 +65,21 @@ Click any circle to select it, then configure its action in the **Expanded view*
 
 TapAside provides two control panels:
 
-- **Compact strip** (thin vertical bar): `+` (add circle), `−` (remove selected circle), `▶` (start/pause), `■` (stop), tap count, and expand.
-- **Expanded view:** All Compact strip buttons plus trash (remove all circles), minimize, `✕` (quit), and all settings.
+- **Compact view** (thin vertical bar): `+` (add circle), `−` (remove selected circle), `▶` (start/pause), `■` (stop), tap count, and Expanded view button.
+- **Expanded view:** All Compact view buttons plus trash (remove all circles), minimize, `✕` (quit), and all settings.
 
-Status colors stay consistent across controls: **green** = running, **red** = stopped, **gray** = paused. While running, the panel border glows green.
+Colors: the ▶ button is **green** when it will start or resume; the ■ stop button turns **red** while a run is active (gray when idle). While running, the panel border and the menu bar icon turn green.
 
 **Editing while paused:** While paused, you can move circles and end rings, add or remove circles, change per-circle actions, and update repeat count, interval, safety cap, time limit, or input mode. Resuming continues with the new values and keeps your completed tap count.
 
 ### Keyboard shortcuts
 
-- **Esc:** Stops immediately anytime while running. Registered as a global hotkey only while a run is active.
+- **Esc:** Stops immediately anytime while running and cancels a swipe, scroll, or hold in progress. Registered as a global hotkey only while a run is active.
 - **Space:** Starts, pauses, or resumes while the pointer is over a TapAside panel.
 
 ### Presets
 
-In Expanded view, save your current circles and settings as a named preset. You can load, overwrite, or delete saved presets anytime.
+In Expanded view, save your current circles and settings as a named preset. You can load, overwrite, or delete saved presets while stopped.
 
 ### Menu bar
 
@@ -96,7 +97,7 @@ Use the menu bar icon to start, pause, or stop a run, switch presets, show the c
 | **Input** | Global | **Background** (default; does not move the cursor or change the front app) or **Compatibility** (for apps that ignore background input; moves the cursor only at the moment of each tap and puts it back). |
 | **Presets** | Global | Save, load, overwrite, or delete named setups containing circles and settings. |
 | **Action** | Per circle | **Tap**, **Hold** (long press), **Swipe** (press-drag), or **Scroll** (two-finger scroll). |
-| **Hold duration** | Per circle (Hold) | How long to hold the press, in milliseconds. |
+| **Hold** | Per circle (Hold) | How long to hold the press, in milliseconds. |
 | **Direction** | Per circle (Swipe / Scroll) | Choose from 8 directions or set freely by dragging the end ring. |
 | **Distance** | Per circle (Swipe / Scroll) | Gesture distance in points (`pt`). |
 | **Duration** | Per circle (Swipe / Scroll) | Gesture duration in milliseconds (`ms`). |
@@ -104,11 +105,11 @@ Use the menu bar icon to start, pause, or stop a run, switch presets, show the c
 
 ## Safety
 
-- **Instant stop:** Press `Esc` anytime while running to stop (global hotkey is only registered during active runs).
+- **Instant stop:** Press `Esc` anytime while running to stop and cancel any swipe, scroll, or hold in progress (global hotkey is only registered during active runs).
 - **Quick panel control:** Press `Space` while the pointer is over a TapAside panel to start, pause, or resume.
-- **Built-in limits:** Configurable **Safety cap** (up to 100,000; refuses to start if `repeat × circles` exceeds it), `10 ms` minimum interval, and optional **Start delay** countdown.
+- **Built-in limits:** Configurable **Safety cap** (up to 100,000; refuses to start if `repeat × circles` exceeds it), **Repeat** up to 1,000,000, **Interval** from `10 ms` up to 3,600,000 ms, **Time limit** up to 1,440 min, swipe/scroll/hold length up to 10,000 ms, and optional **Start delay** countdown.
 - **Automatic stop:** Runs stop automatically when the target window closes, a circle ends up outside its window, iPhone Mirroring disconnects (detects the "connection interrupted" screen), the time limit is reached, or all taps are finished.
-- **Mouse-drag protection:** Taps are skipped while you hold down the real mouse button, so dragging windows is never interrupted.
+- **Mouse-drag protection:** In Background mode, new actions wait while you hold down the real mouse button, so dragging windows is not interrupted.
 - **Notifications:** Sends a macOS notification when a run finishes or stops because of a problem (requires optional Notifications permission, requested the first time you start).
 
 ## Privacy
@@ -126,7 +127,7 @@ Use the menu bar icon to start, pause, or stop a run, switch presets, show the c
 
 ## Build from source
 
-- **Local development build (self-signed):**
+- **Local development build (ad-hoc signed by default):**
   ```sh
   ./build.sh
   ```
@@ -144,15 +145,15 @@ MIT License. See `LICENSE`.
 
 ## 日本語
 
-macOS のアプリウィンドウに対してバックグラウンドで自動タップ・クリックを行うアプリです。特に iPhone ミラーリング（Mac から iPhone を操作する機能）向けに作られていますが、どのアプリウィンドウでも使えます。
+macOS のアプリウィンドウに対してバックグラウンドで自動タップ・クリックを行うアプリです。特に iPhone ミラーリング（Mac から iPhone を操作する機能）向けに作られていますが、通常の macOS アプリのウィンドウで使えます。
 
 ### 機能
 
 - **バックグラウンド入力：** 実際のマウスカーソルを動かさず、最前面のアプリも切り替えないまま入力を送れるため、実行中でもそのまま Mac で作業できます。バックグラウンド入力を受け付けないアプリ向けに、押す瞬間だけカーソルを動かして戻す「**互換モード**」も用意しています。
-- **iPhone ミラーリングをはじめ、あらゆるウィンドウに対応：** iPhone ミラーリングでの操作を想定して設計されていますが、他のどの macOS アプリウィンドウでも動作します。
-- **ウィンドウに追従するタップ地点：** 白い番号付きの丸（タップ地点）は、置いたウィンドウ内の位置を記憶して張り付きます。ウィンドウを移動・リサイズしても追従し（iPhone ミラーリングではウィンドウサイズに合わせて拡大縮小）、他のウィンドウに隠れていても対象のウィンドウへ入力が届きます。
+- **iPhone ミラーリングをはじめ、通常のウィンドウに対応：** iPhone ミラーリングでの操作を想定して設計されていますが、他の通常の macOS アプリのウィンドウでも動作します。
+- **ウィンドウに追従するタップ地点：** 白い番号付きの丸（タップ地点）は、置いたウィンドウ内の位置を記憶して張り付きます。ウィンドウを移動・リサイズしても追従し（iPhone ミラーリングではウィンドウサイズに合わせて拡大縮小）、他のウィンドウに隠れていても対象のウィンドウへ入力が届きます（送り方がバックグラウンドのとき。互換モードでは押す場所が見えている必要があります）。
 - **丸ごとに選べる4種類のアクション：** **タップ** / **長押し** / **スワイプ** / **スクロール** を丸ごとに設定できます。**次まで ◯ms 待つ** を組み合わせれば、待機時間を挟んだ連続操作も組めます。
-- **2種類のコントロールパネルとメニューバー操作：** 細長い縦型のコンパクト表示と、設定を含む展開表示を切り替えられるほか、メニューバーからも操作できます。
+- **2種類のコントロールパネルとメニューバー操作：** 細長い縦型の最小表示と、設定を含む詳細表示を切り替えられるほか、メニューバーからも操作できます。
 - **一時停止中の編集に対応：** 一時停止中に丸や終点リングを動かしたり、丸の追加・削除、アクションや各種設定を変更したりでき、再開すると完了済みのタップ数を引き継いだまま新しい設定で続行します。
 - **プリセット：** 丸の配置と設定をセットにして名前付きで保存・読み込み・上書き・削除できます。
 - **日英バイリンガル UI：** macOS の優先言語に合わせて日本語・英語 UI が切り替わります。
@@ -160,6 +161,7 @@ macOS のアプリウィンドウに対してバックグラウンドで自動�
 ### 動作環境
 
 - macOS 14 以降
+- iPhone ミラーリング自体は macOS 15 以降と対応する Mac・iPhone が必要です（Apple の要件）
 - Intel Mac / Apple シリコン Mac 対応
 
 ### インストール
@@ -191,12 +193,12 @@ Mac App Store では配信していません（詳しくは「[制限事項・�
 
 - 白い番号付きの丸がタップ地点になります。
 - `+` ボタンで丸を追加し、対象のウィンドウ上へドラッグして配置します。
-- 丸をクリックして選択し、`−` ボタンで削除できます（展開表示のゴミ箱ボタンで、すべての丸をまとめて削除できます）。
-- それぞれの丸は配置したウィンドウ内の位置を記憶し、ウィンドウを移動したりサイズを変えたりしても追従します（iPhone ミラーリングではウィンドウサイズに合わせてスケールします）。他のウィンドウで覆われていても、元のウィンドウにタップが送られます。
+- 丸をクリックして選択し、`−` ボタンで削除できます（詳細表示のゴミ箱ボタンで、すべての丸をまとめて削除できます）。
+- それぞれの丸は配置したウィンドウ内の位置を記憶し、ウィンドウを移動したりサイズを変えたりしても追従します（iPhone ミラーリングではウィンドウサイズに合わせてスケールします）。他のウィンドウで覆われていても、元のウィンドウにタップが送られます（送り方がバックグラウンドのとき。互換モードでは押す場所が見えている必要があります）。
 
 #### 丸ごとにアクションを選ぶ
 
-丸をクリックして選択し、展開表示からアクションを設定します。
+丸をクリックして選択し、詳細表示からアクションを設定します。
 
 - **タップ：** 通常のタップ・クリックを行います。
 - **長押し：** 指定した**押す時間**（ms）だけ押し続けます。
@@ -208,21 +210,21 @@ Mac App Store では配信していません（詳しくは「[制限事項・�
 
 コントロールパネルは2種類あります。
 
-- **コンパクト表示**（細長い縦型バー）：`+`（丸を追加）、`−`（選択中の丸を削除）、`▶`（開始 / 一時停止）、`■`（停止）、タップ回数表示、展開ボタン。
-- **展開表示：** コンパクト表示のボタンに加え、ゴミ箱（全削除）、最小化、`✕`（終了）、および各種設定。
+- **最小表示**（細長い縦型バー）：`+`（丸を追加）、`−`（選択中の丸を削除）、`▶`（開始 / 一時停止）、`■`（停止）、タップ回数表示、詳細表示ボタン。
+- **詳細表示：** 最小表示のボタンに加え、ゴミ箱（全削除）、最小化、`✕`（終了）、および各種設定。
 
-状態は色でわかります。**緑**＝実行中、**赤**＝停止、**グレー**＝一時停止です。実行中はパネルの枠が緑色に光ります。
+色の意味：▶ ボタンは開始・再開できるとき**緑**、■ 停止ボタンは実行中・一時停止中に**赤**（待機中はグレー）。実行中はパネルの枠とメニューバーのアイコンが緑になります。
 
 **一時停止中の編集：** 一時停止中は、丸や終点リングの移動、丸の追加・削除、アクションの変更、さらに**繰り返し**・**間隔**・**安全上限**・**時間制限**・**送り方**の変更ができます。再開すると、すでに完了したタップ数を保持したまま新しい値で続行します。
 
 #### キーボード操作（Esc と Space）
 
-- **Esc：** 実行中ならいつでも即座に停止できます（グローバルホットキーとして動作し、実行中のみ登録されます）。
+- **Esc：** 実行中ならいつでも即座に停止でき、進行中のスワイプ・スクロール・長押しもキャンセルされます（グローバルホットキーとして動作し、実行中のみ登録されます）。
 - **Space：** マウスポインタが TapAside のパネル上にあるとき、開始・一時停止・再開を切り替えられます。
 
 #### プリセット
 
-展開表示の**プリセット**から、丸の配置と設定をまとめて名前付きで保存できます。保存したプリセットはいつでも読み込み・上書き・削除が可能です。
+詳細表示の**プリセット**から、丸の配置と設定をまとめて名前付きで保存できます。停止中は、保存したプリセットの読み込み・上書き・削除ができます。
 
 #### メニューバー
 
@@ -248,11 +250,11 @@ Mac App Store では配信していません（詳しくは「[制限事項・�
 
 ### 安全機能
 
-- **いつでも Esc で停止：** 実行中はどのアプリを使っていても `Esc` キーで即停止できます（実行中のみグローバルホットキーとして登録されます）。
+- **いつでも Esc で停止：** 実行中はどのアプリを使っていても `Esc` キーで即停止でき、進行中のスワイプ・スクロール・長押しもキャンセルされます（実行中のみグローバルホットキーとして登録されます）。
 - **パネル上での Space 操作：** TapAside のパネル上にポインタがある状態で `Space` キーを押すと、開始・一時停止・再開できます。
-- **暴走防止のリミット：** **安全上限**（最大 100,000、`繰り返し × 丸の数` が超えると開始不可）、最小 `10 ms` の**間隔**、任意の**開始待ち**カウントダウンを備えています。
+- **暴走防止のリミット：** **安全上限**（最大 100,000、`繰り返し × 丸の数` が超えると開始不可）、**繰り返し**最大 1,000,000、**間隔** `10 ms`〜3,600,000 ms、**時間制限**最大 1,440 分、スワイプ・スクロール・長押しの時間最大 10,000 ms、任意の**開始待ち**カウントダウンを備えています。
 - **自動停止：** 対象ウィンドウが閉じたとき、丸がウィンドウの外に出てしまったとき、iPhone ミラーリングが切断されたとき（「接続が中断されました」画面を検出）、**時間制限**に達したとき、またはすべてのタップが完了したときに自動で停止します。
-- **マウス操作の保護：** 実際のマウスボタンを押している間はタップをスキップするため、ウィンドウのドラッグ操作などが邪魔されません。
+- **マウス操作の保護：** 送り方がバックグラウンドのときは、実際のマウスボタンを押している間は次の動作を待つため、ウィンドウのドラッグなどが邪魔されません。
 - **通知：** 実行が完了したときや問題で停止したときに通知でお知らせします（初回開始時に macOS から通知の許可を確認されます）。
 
 ### プライバシー
@@ -270,7 +272,7 @@ Mac App Store では配信していません（詳しくは「[制限事項・�
 
 ### ソースからのビルド
 
-- **ローカル開発ビルド（自己署名）：**
+- **ローカル開発ビルド（既定は簡易署名 / ad-hoc）：**
   ```sh
   ./build.sh
   ```
