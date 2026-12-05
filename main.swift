@@ -1087,7 +1087,8 @@ final class Controller: NSObject, NSWindowDelegate {
     func intOf(_ f: NSTextField) -> Int {
         let t = f.stringValue.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? f.stringValue
         let s = t.filter { $0 != "," && !$0.isWhitespace }
-        guard !s.isEmpty, s.allSatisfy({ $0.isASCII && $0.isNumber }) else { return -1 }
+        if s.isEmpty { return 0 }   // 空欄は 0 (時間制限なし など)
+        guard s.allSatisfy({ $0.isASCII && $0.isNumber }) else { return -1 }
         return Int(s) ?? -1
     }
 
@@ -1646,6 +1647,8 @@ final class Controller: NSObject, NSWindowDelegate {
     /// 1回分の動作をして、次までの秒数を返す
     func tick() -> Double {
         guard state == .running else { return 0.05 }   // 一時停止中は待つだけ
+        // 全部済んだら止める。最後の動作の時間が過ぎてからここに来るので、最後のタップやスワイプは打ち切られない
+        if done >= total { stop(L("完了: \(done) 回", "Done: \(done) actions"), notify: true); return 0 }
         if let d = runDeadline, Date() >= d {
             stop(L("停止: 設定した時間になりました (\(done) 回)", "Stopped: time limit reached (\(done) actions)"), notify: true)
             return 0
@@ -1727,7 +1730,6 @@ final class Controller: NSObject, NSWindowDelegate {
         let n = "\(done)"
         runLabel.stringValue = n
         miniLabel.stringValue = n
-        if done >= total { stop(L("完了: \(done) 回", "Done: \(done) taps"), notify: true) }
         return next
     }
 
@@ -1769,6 +1771,7 @@ final class Controller: NSObject, NSWindowDelegate {
     /// 丸ごとに、真下にあるアプリのウインドウを押す先として決める。問題があればその説明を返す
     func resolveTargets() -> String? {
         flushReanchor()
+        followWindows()   // 窓を開き直した・アプリを起動し直したときは、まず同じ窓を探し直す
         for (i, c) in circles.enumerated() {
             // くっつけた窓があればそれを押す (ほかの窓の後ろに隠れていても、その窓に送る)
             let t: Target

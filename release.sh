@@ -15,7 +15,7 @@
 #
 # 使い方 (Usage, signed):
 #   DEV_ID="Developer ID Application: Your Name (TEAMID)" \
-#   BUNDLE_ID="com.example.taptool" NOTARY_PROFILE="tapaside-notary" ./release.sh
+#   BUNDLE_ID="com.example.tapaside" NOTARY_PROFILE="tapaside-notary" ./release.sh
 #   任意 (optional): APP_NAME=TapAside VERSION=1.0.0 BUILD=1 BUNDLE_ID=...
 set -e
 cd "$(dirname "$0")"
