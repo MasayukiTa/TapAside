@@ -1,0 +1,7 @@
+# ビルド結果
+TapTool.app/
+TapAside.app/
+dist/
+# 手元専用の署名設定 (公開しない)
+.signing/
+.DS_Store
