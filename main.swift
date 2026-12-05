@@ -11,6 +11,10 @@ import UserNotifications
 let circleSize: CGFloat = 44
 let minIntervalMs = 10
 let hardCapMax = 100000
+let maxRounds = 1_000_000
+let maxIntervalMs = 3_600_000
+let maxLimitMin = 1440
+let maxWaitMs = 3_600_000
 
 /// 表示する言語: macOS の優先言語が日本語なら日本語、それ以外は英語
 let isJapanese = Locale.preferredLanguages.first?.hasPrefix("ja") ?? false
@@ -81,6 +85,26 @@ let axWindowCallback: AXObserverCallback = { _, _, _, ref in
 enum BG {
     /// 送ってよいか (アプリ一覧などが開いていないか)。Controller が設定する
     static var gate: () -> Bool = { true }
+    /// 実行中の動作を打ち切るための世代番号。cancelAll() で進める
+    static var generation = 0
+    private static var finishers: [Int: () -> Void] = [:]
+    private static var nextFinisherID = 0
+    /// スワイプ・長押しなどの長さの上限 (ms)
+    static let maxGestureMs = 10_000
+    /// 動作の締め (指を離す・スクロールを終える・カーソルを戻す) を登録する。予定の時刻か cancelAll() の早いほうで1回だけ実行
+    static func addFinisher(_ f: @escaping () -> Void) -> Int {
+        nextFinisherID += 1
+        finishers[nextFinisherID] = f
+        return nextFinisherID
+    }
+    static func runFinisher(_ id: Int) { if let f = finishers.removeValue(forKey: id) { f() } }
+    /// 予約済みの途中の動きを捨て、締めだけすぐ実行する (Esc・停止・一時停止のとき)
+    static func cancelAll() {
+        generation += 1
+        let fs = finishers
+        finishers = [:]
+        for k in fs.keys.sorted() { fs[k]?() }
+    }
     typealias PostFn = @convention(c) (pid_t, CGEvent) -> Void
     typealias SetIntFn = @convention(c) (CGEvent, UInt32, Int64) -> Void
     typealias SetWLocFn = @convention(c) (CGEvent, CGPoint) -> Void
@@ -144,20 +168,26 @@ enum BG {
     static func lead(_ intervalMs: Int) -> Double { intervalMs >= 50 ? 0.015 : 0.001 }
 
     static func clickWarp(at p: CGPoint, intervalMs: Int) {
+        let gen = generation
         let back = CGEvent(source: nil)?.location ?? p
         let src = CGEventSource(stateID: .hidSystemState)
         CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left)?
             .post(tap: .cghidEventTap)
-        DispatchQueue.main.asyncAfter(deadline: .now() + hold(intervalMs)) {
+        let fid = addFinisher {
             CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)?
                 .post(tap: .cghidEventTap)
             CGWarpMouseCursorPosition(back)
             CGAssociateMouseAndMouseCursorPosition(1)
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + hold(intervalMs)) {
+            guard gen == generation else { return }
+            runFinisher(fid)
+        }
     }
 
     /// 長押し: 押してから holdMs 後に離す
     static func longPress(pid: pid_t, wid: Int, rect r: CGRect, at p: CGPoint, holdMs: Int) -> Bool {
+        let holdMs = min(holdMs, maxGestureMs)
         guard available, let post else { return false }
         let local = CGPoint(x: p.x - r.minX, y: p.y - r.minY)
         let g = Int64(DispatchTime.now().uptimeNanoseconds % 1_000_000_000)
@@ -165,22 +195,34 @@ enum BG {
               let dn = event(.leftMouseDown, p, pid: pid, wid: wid, local: local, clickState: 1, phase: 3, group: g),
               let up = event(.leftMouseUp, p, pid: pid, wid: wid, local: local, clickState: 1, phase: 3, group: g)
         else { return false }
+        let gen = generation
         post(pid, mv)
         post(pid, dn)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Double(holdMs) / 1000) { post(pid, up) }
+        let fid = addFinisher { post(pid, up) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(holdMs) / 1000) {
+            guard gen == generation else { return }
+            runFinisher(fid)
+        }
         return true
     }
 
     /// スワイプ: a で押し、8ms ごとに少しずつ動かして durationMs かけて b まで運び、離す
     static func swipe(pid: pid_t, wid: Int, rect r: CGRect, from a: CGPoint, to b: CGPoint, durationMs: Int) -> Bool {
+        let durationMs = min(durationMs, maxGestureMs)
         guard available, let post else { return false }
         func loc(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - r.minX, y: p.y - r.minY) }
         let g = Int64(DispatchTime.now().uptimeNanoseconds % 1_000_000_000)
         guard let mv = event(.mouseMoved, a, pid: pid, wid: wid, local: loc(a), clickState: 0, phase: 2, group: g),
               let dn = event(.leftMouseDown, a, pid: pid, wid: wid, local: loc(a), clickState: 1, phase: 3, group: g)
         else { return false }
+        let gen = generation
         post(pid, mv)
         post(pid, dn)
+        let fid = addFinisher {
+            if let e = event(.leftMouseUp, b, pid: pid, wid: wid, local: loc(b), clickState: 1, phase: 3, group: g) {
+                post(pid, e)
+            }
+        }
         let total = Double(durationMs) / 1000
         let steps = max(2, durationMs / 8)
         var prev = a
@@ -190,6 +232,7 @@ enum BG {
             let d = CGPoint(x: p.x - prev.x, y: p.y - prev.y)
             prev = p
             DispatchQueue.main.asyncAfter(deadline: .now() + total * t) {
+                guard gen == generation else { return }
                 if let e = event(.leftMouseDragged, p, pid: pid, wid: wid, local: loc(p), clickState: 1, phase: 3, group: g) {
                     // 動いた量も入れる (0 のままだと iPhone 側は指が止まっている = 長押しと見なす)
                     e.setDoubleValueField(.mouseEventDeltaX, value: d.x)
@@ -199,9 +242,8 @@ enum BG {
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + total + 0.008) {
-            if let e = event(.leftMouseUp, b, pid: pid, wid: wid, local: loc(b), clickState: 1, phase: 3, group: g) {
-                post(pid, e)
-            }
+            guard gen == generation else { return }
+            runFinisher(fid)
         }
         return true
     }
@@ -223,6 +265,7 @@ enum BG {
 
     /// a から b へ指を動かしたのと同じだけ、2本指スクロールを裏で送る
     static func scroll(pid: pid_t, wid: Int, rect r: CGRect, from a: CGPoint, to b: CGPoint, durationMs: Int) -> Bool {
+        let durationMs = min(durationMs, maxGestureMs)
         guard available, let post, let setInt, let setWLoc else { return false }
         let local = CGPoint(x: a.x - r.minX, y: a.y - r.minY)
         func send(_ d: CGPoint, _ phase: Int64) {
@@ -231,33 +274,50 @@ enum BG {
             setWLoc(e, local)
             post(pid, e)
         }
+        let gen = generation
         if let mv = event(.mouseMoved, a, pid: pid, wid: wid, local: local, clickState: 0, phase: 2, group: 0) { post(pid, mv) }
         send(.zero, 1)
+        let fid = addFinisher { send(.zero, 4) }
         let total = Double(durationMs) / 1000
         let steps = max(2, durationMs / 8)
         let step = CGPoint(x: (b.x - a.x) / CGFloat(steps), y: (b.y - a.y) / CGFloat(steps))
         for i in 1...steps {
-            DispatchQueue.main.asyncAfter(deadline: .now() + total * Double(i) / Double(steps)) { send(step, 2) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + total * Double(i) / Double(steps)) {
+                guard gen == generation else { return }
+                send(step, 2)
+            }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + total + 0.008) { send(.zero, 4) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + total + 0.008) {
+            guard gen == generation else { return }
+            runFinisher(fid)
+        }
         return true
     }
 
     static func scrollWarp(from a: CGPoint, to b: CGPoint, durationMs: Int) {
+        let durationMs = min(durationMs, maxGestureMs)
+        let gen = generation
         let back = CGEvent(source: nil)?.location ?? a
         let src = CGEventSource(stateID: .hidSystemState)
         CGWarpMouseCursorPosition(a)
         func send(_ d: CGPoint, _ phase: Int64) { scrollEvent(a, finger: d, phase: phase, source: src)?.post(tap: .cghidEventTap) }
         send(.zero, 1)
+        let fid = addFinisher {
+            send(.zero, 4)
+            restore(back)
+        }
         let total = Double(durationMs) / 1000
         let steps = max(2, durationMs / 8)
         let step = CGPoint(x: (b.x - a.x) / CGFloat(steps), y: (b.y - a.y) / CGFloat(steps))
         for i in 1...steps {
-            DispatchQueue.main.asyncAfter(deadline: .now() + total * Double(i) / Double(steps)) { send(step, 2) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + total * Double(i) / Double(steps)) {
+                guard gen == generation else { return }
+                send(step, 2)
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + total + 0.008) {
-            send(.zero, 4)
-            restore(back)
+            guard gen == generation else { return }
+            runFinisher(fid)
         }
     }
 
@@ -271,26 +331,41 @@ enum BG {
         CGAssociateMouseAndMouseCursorPosition(1)
     }
     static func longPressWarp(at p: CGPoint, holdMs: Int) {
+        let holdMs = min(holdMs, maxGestureMs)
+        let gen = generation
         let back = CGEvent(source: nil)?.location ?? p
         hid(.leftMouseDown, p)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Double(holdMs) / 1000) {
+        let fid = addFinisher {
             hid(.leftMouseUp, p)
             restore(back)
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(holdMs) / 1000) {
+            guard gen == generation else { return }
+            runFinisher(fid)
+        }
     }
     static func swipeWarp(from a: CGPoint, to b: CGPoint, durationMs: Int) {
+        let durationMs = min(durationMs, maxGestureMs)
+        let gen = generation
         let back = CGEvent(source: nil)?.location ?? a
         hid(.leftMouseDown, a)
+        let fid = addFinisher {
+            hid(.leftMouseUp, b)
+            restore(back)
+        }
         let total = Double(durationMs) / 1000
         let steps = max(2, durationMs / 8)
         for i in 1...steps {
             let t = Double(i) / Double(steps)
             let p = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
-            DispatchQueue.main.asyncAfter(deadline: .now() + total * t) { hid(.leftMouseDragged, p) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + total * t) {
+                guard gen == generation else { return }
+                hid(.leftMouseDragged, p)
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + total + 0.008) {
-            hid(.leftMouseUp, b)
-            restore(back)
+            guard gen == generation else { return }
+            runFinisher(fid)
         }
     }
 
@@ -314,12 +389,18 @@ enum BG {
               let dn = event(.leftMouseDown, p, pid: pid, wid: wid, local: local, clickState: 1, phase: 3, group: group),
               let up = event(.leftMouseUp, p, pid: pid, wid: wid, local: local, clickState: 1, phase: 3, group: group)
         else { return false }
+        let gen = generation
         post(pid, mv)
         let holdS = hold(intervalMs)
         DispatchQueue.main.asyncAfter(deadline: .now() + lead(intervalMs)) {
+            guard gen == generation else { return }
             guard gate() else { return }   // 押す直前にもう一度確かめる
             post(pid, dn)
-            DispatchQueue.main.asyncAfter(deadline: .now() + holdS) { post(pid, up) }
+            let fid = addFinisher { post(pid, up) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + holdS) {
+                guard gen == generation else { return }
+                runFinisher(fid)
+            }
         }
         return true
     }
@@ -628,6 +709,7 @@ final class Controller: NSObject, NSWindowDelegate {
 
     var timer: DispatchSourceTimer?
     var countdownTimer: Timer?
+    var limitTimer: Timer?
     var countdownLeft = 0
     var total = 0
     var done = 0
@@ -1004,16 +1086,24 @@ final class Controller: NSObject, NSWindowDelegate {
     /// 「3,000」「３０００」のような入力も数として読む
     func intOf(_ f: NSTextField) -> Int {
         let t = f.stringValue.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? f.stringValue
-        return Int(t.filter(\.isNumber)) ?? 0
+        let s = t.filter { $0 != "," && !$0.isWhitespace }
+        guard !s.isEmpty, s.allSatisfy({ $0.isASCII && $0.isNumber }) else { return -1 }
+        return Int(s) ?? -1
     }
 
     func numbers() -> (rounds: Int, interval: Int, cap: Int) {
         (max(0, intOf(roundsField)), intOf(intervalField), intOf(capField))
     }
 
+    /// 丸の数 × 繰り返し (あふれたら Int.max)
+    func totalFor(_ rounds: Int) -> Int {
+        let r = rounds.multipliedReportingOverflow(by: circles.count)
+        return r.overflow ? Int.max : r.partialValue
+    }
+
     func updateSummary() {
         let n = numbers()
-        let t = n.rounds * circles.count
+        let t = totalFor(n.rounds)
         let perRound = circles.reduce(0.0) { acc, c in
             var ms = Double(max(n.interval, minIntervalMs))
             if c.kind == .longPress { ms = max(ms, Double(c.holdMs) + 20) }
@@ -1079,9 +1169,12 @@ final class Controller: NSObject, NSWindowDelegate {
 
     @objc func actionFieldChanged() {
         guard let c = selected else { return }
-        c.holdMs = max(50, intOf(holdField))
-        c.swipeMs = max(50, intOf(swipeField))
-        c.waitMs = max(0, intOf(waitField))
+        let h = intOf(holdField)
+        if h >= 0 { c.holdMs = min(max(50, h), BG.maxGestureMs) }
+        let sw = intOf(swipeField)
+        if sw >= 0 { c.swipeMs = min(max(50, sw), BG.maxGestureMs) }
+        let w = intOf(waitField)
+        if w >= 0 { c.waitMs = min(max(0, w), maxWaitMs) }
         updateSummary()
         save()
     }
@@ -1344,7 +1437,7 @@ final class Controller: NSObject, NSWindowDelegate {
                 let cands = list.filter {
                     pids.contains($0[kCGWindowOwnerPID as String] as? Int32 ?? -1) && ($0[kCGWindowLayer as String] as? Int) == 0
                 }
-                hit = cands.first { !a.title.isEmpty && ($0[kCGWindowName as String] as? String) == a.title } ?? cands.first
+                hit = cands.first { !a.title.isEmpty && ($0[kCGWindowName as String] as? String) == a.title } ?? (cands.count == 1 ? cands.first : nil)
             }
             guard let w = hit, let r = rectOf(w), let wid = w[kCGWindowNumber as String] as? Int else { continue }
             a.wid = wid
@@ -1436,9 +1529,9 @@ final class Controller: NSObject, NSWindowDelegate {
                 makeCircle(at: NSPoint(x: p[0], y: p[1]))
             } else if let m = item as? [String: Any], let x = num(m["x"]), let y = num(m["y"]) {
                 let c = makeCircle(at: NSPoint(x: x, y: y))
-                c.holdMs = Int(num(m["hold"]) ?? 500)
-                c.swipeMs = Int(num(m["swipe"]) ?? 300)
-                c.waitMs = Int(num(m["wait"]) ?? 0)
+                c.holdMs = min(max(50, Int(num(m["hold"]) ?? 500)), BG.maxGestureMs)
+                c.swipeMs = min(max(50, Int(num(m["swipe"]) ?? 300)), BG.maxGestureMs)
+                c.waitMs = min(max(0, Int(num(m["wait"]) ?? 0)), maxWaitMs)
                 if let a = m["anchor"] as? [String: Any], let b = a["bundle"] as? String {
                     c.anchor = Anchor(bundle: b, wid: Int(num(a["wid"]) ?? 0), title: a["title"] as? String ?? "",
                                       dx: num(a["dx"]) ?? 0, dy: num(a["dy"]) ?? 0, w: num(a["w"]) ?? 0, h: num(a["h"]) ?? 0)
@@ -1474,11 +1567,13 @@ final class Controller: NSObject, NSWindowDelegate {
             return
         }
         let n = numbers()
+        let mins = intOf(limitField)
         guard !circles.isEmpty else { return refuse(L("丸を1つ以上置いてください", "Add at least 1 circle")) }
-        guard n.rounds >= 1 else { return refuse(L("繰り返しは1回以上にしてください", "Repeat must be at least 1")) }
-        guard n.interval >= minIntervalMs else { return refuse(L("間隔は \(minIntervalMs)ms 以上にしてください", "Interval must be at least \(minIntervalMs)ms")) }
+        guard (1...maxRounds).contains(n.rounds) else { return refuse(L("繰り返しは 1〜\(maxRounds) 回にしてください", "Repeat must be 1–\(maxRounds)")) }
+        guard (minIntervalMs...maxIntervalMs).contains(n.interval) else { return refuse(L("間隔は \(minIntervalMs)〜\(maxIntervalMs) ms にしてください", "Interval must be \(minIntervalMs)–\(maxIntervalMs) ms")) }
         guard n.cap >= 1, n.cap <= hardCapMax else { return refuse(L("安全上限は 1〜\(hardCapMax) にしてください", "Safety cap must be 1–\(hardCapMax)")) }
-        let t = n.rounds * circles.count
+        guard (0...maxLimitMin).contains(mins) else { return refuse(L("時間制限は 0〜\(maxLimitMin) 分にしてください", "Time limit must be 0–\(maxLimitMin) min")) }
+        let t = totalFor(n.rounds)
         guard t <= n.cap else { return refuse(L("合計 \(t) 回が安全上限 \(n.cap) 回を超えています", "Total \(t) actions exceeds safety cap \(n.cap)")) }
         if let err = resolveTargets() { return refuse(err) }
 
@@ -1490,7 +1585,6 @@ final class Controller: NSObject, NSWindowDelegate {
         escKey.set(true)
         setEditing(false)
         setCirclesMovable(false)
-        prepareTargets()
         let delay = max(0, delayField.doubleValue)
         if delay <= 0 {
             beginTapping(interval: n.interval)
@@ -1503,17 +1597,34 @@ final class Controller: NSObject, NSWindowDelegate {
         }
     }
 
-    func beginTapping(interval: Int) {
-        runInterval = interval
-        LauncherWatch.start()
-        // 実行中は macOS の省電力 (App Nap / タイマーの間引き) を止める。
-        // これが無いと、ほかのアプリで文字を打っている間などに TapAside が後回しにされ、タップが止まる。
+    /// 実行中は macOS の省電力 (App Nap / タイマーの間引き) を止める
+    func beginRunActivity() {
         if activity == nil {
             activity = ProcessInfo.processInfo.beginActivity(
                 options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled], reason: L("TapAside 実行中", "TapAside running"))
         }
+    }
+    /// 時間制限: 動作の合間を待たずに、時間になったら止める
+    func scheduleLimitTimer() {
+        limitTimer?.invalidate()
+        limitTimer = nil
+        guard let d = runDeadline else { return }
+        limitTimer = Timer.scheduledTimer(withTimeInterval: max(0, d.timeIntervalSinceNow), repeats: false) { [weak self] _ in
+            guard let self, self.state == .running else { return }
+            self.stop(L("停止: 設定した時間になりました (\(self.done) 回)", "Stopped: time limit reached (\(self.done) actions)"), notify: true)
+        }
+    }
+
+    func beginTapping(interval: Int) {
+        prepareTargets()
+        runInterval = interval
+        LauncherWatch.start()
+        // 実行中は macOS の省電力 (App Nap / タイマーの間引き) を止める。
+        // これが無いと、ほかのアプリで文字を打っている間などに TapAside が後回しにされ、タップが止まる。
+        beginRunActivity()
         let mins = intOf(limitField)
         runDeadline = mins > 0 ? Date().addingTimeInterval(Double(mins) * 60) : nil
+        scheduleLimitTimer()
         runElapsed = 0
         runSegmentStart = Date()
         state = .running
@@ -1536,7 +1647,7 @@ final class Controller: NSObject, NSWindowDelegate {
     func tick() -> Double {
         guard state == .running else { return 0.05 }   // 一時停止中は待つだけ
         if let d = runDeadline, Date() >= d {
-            stop(L("停止: 設定した時間になりました (\(done) 回)", "Stopped: time limit reached (\(done) taps)"), notify: true)
+            stop(L("停止: 設定した時間になりました (\(done) 回)", "Stopped: time limit reached (\(done) actions)"), notify: true)
             return 0
         }
         // あなたが本物のマウスボタンを押している間 (ウインドウのドラッグ中など) は送らない。
@@ -1660,8 +1771,17 @@ final class Controller: NSObject, NSWindowDelegate {
         flushReanchor()
         for (i, c) in circles.enumerated() {
             // くっつけた窓があればそれを押す (ほかの窓の後ろに隠れていても、その窓に送る)
-            guard let t = anchoredTarget(c) ?? windowUnder(toCG(c.centerNS)) else {
-                return L("丸 \(i + 1) の下にアプリのウインドウがありません", "No app window under Circle \(i + 1)")
+            let t: Target
+            if c.anchor != nil {
+                guard let a = anchoredTarget(c) else {
+                    return L("丸 \(i + 1) をくっつけた窓が見つかりません (隠れているか閉じています)。丸を置き直してください", "Circle \(i + 1): its window was not found (hidden or closed). Place the circle again")
+                }
+                t = a
+            } else {
+                guard let u = windowUnder(toCG(c.centerNS)) else {
+                    return L("丸 \(i + 1) の下にアプリのウインドウがありません", "No app window under Circle \(i + 1)")
+                }
+                t = u
             }
             if c.kind.hasVector, let e = c.endMarker, !t.rect.contains(toCG(e.centerNS)) {
                 return L("丸 \(i + 1) の終点が同じウインドウの外です", "Circle \(i + 1) endpoint is outside the same window")
@@ -1695,13 +1815,18 @@ final class Controller: NSObject, NSWindowDelegate {
         let new = circles.count
         let rounds = max(1, intOf(roundsField))
         if old > 0 { done = (done / old) * new + min(done % old, new) }
-        total = rounds * new
+        total = totalFor(rounds)
         setStatus(L("一時停止中 \(done) / \(total)", "Paused \(done) / \(total)"))
     }
 
     /// 一時停止: 丸と終点を動かせる・動作の設定も変えられる・丸の追加と削除もできる
     func pause() {
         state = .paused
+        BG.cancelAll()
+        LauncherWatch.stop()
+        if let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
+        limitTimer?.invalidate()
+        limitTimer = nil
         if let st = runSegmentStart { runElapsed += Date().timeIntervalSince(st) }   // 一時停止中は時間を数えない
         runSegmentStart = nil
         runDeadline = nil
@@ -1717,13 +1842,14 @@ final class Controller: NSObject, NSWindowDelegate {
         settingsPanel.makeFirstResponder(nil)   // 入力中の値を確定
         let n = numbers()
         let mins = intOf(limitField)
-        let newTotal = n.rounds * circles.count
+        let newTotal = totalFor(n.rounds)
         var problem: String? = nil
         if circles.isEmpty { problem = L("丸を1つ以上置いてください", "Add at least 1 circle") }
-        else if n.rounds < 1 { problem = L("繰り返しは1回以上にしてください", "Repeat must be at least 1") }
-        else if n.interval < minIntervalMs { problem = L("間隔は \(minIntervalMs)ms 以上にしてください", "Interval must be at least \(minIntervalMs)ms") }
+        else if !(1...maxRounds).contains(n.rounds) { problem = L("繰り返しは 1〜\(maxRounds) 回にしてください", "Repeat must be 1–\(maxRounds)") }
+        else if !(minIntervalMs...maxIntervalMs).contains(n.interval) { problem = L("間隔は \(minIntervalMs)〜\(maxIntervalMs) ms にしてください", "Interval must be \(minIntervalMs)–\(maxIntervalMs) ms") }
         else if n.cap < 1 || n.cap > hardCapMax { problem = L("安全上限は 1〜\(hardCapMax) にしてください", "Safety cap must be 1–\(hardCapMax)") }
-        else if newTotal > n.cap { problem = L("合計 \(newTotal) タップが安全上限 \(n.cap) を超えています", "Total \(newTotal) taps exceeds safety cap \(n.cap)") }
+        else if !(0...maxLimitMin).contains(mins) { problem = L("時間制限は 0〜\(maxLimitMin) 分にしてください", "Time limit must be 0–\(maxLimitMin) min") }
+        else if newTotal > n.cap { problem = L("合計 \(newTotal) 回が安全上限 \(n.cap) 回を超えています", "Total \(newTotal) actions exceeds safety cap \(n.cap)") }
         else if done >= newTotal { problem = L("その回数はもう済んでいます (\(done) 回済み)", "Target count already reached (\(done) done)") }
         else if mins > 0 && runElapsed >= Double(mins) * 60 { problem = L("時間制限 \(mins) 分はもう過ぎています", "Time limit of \(mins) min already passed") }
         if let err = problem ?? resolveTargets() {
@@ -1732,6 +1858,8 @@ final class Controller: NSObject, NSWindowDelegate {
             return
         }
         prepareTargets()
+        LauncherWatch.start()
+        beginRunActivity()
         setCirclesMovable(false)
         editButtons.forEach { $0.isEnabled = false; $0.alphaValue = 0.3 }
         setRunFieldsEditable(false)
@@ -1739,6 +1867,7 @@ final class Controller: NSObject, NSWindowDelegate {
         total = newTotal
         runInterval = n.interval
         runDeadline = mins > 0 ? Date().addingTimeInterval(Double(mins) * 60 - runElapsed) : nil
+        scheduleLimitTimer()
         runSegmentStart = Date()
         save()
         state = .running
@@ -1901,8 +2030,11 @@ final class Controller: NSObject, NSWindowDelegate {
     @objc func stopPressed() { stop(L("停止しました (\(done) / \(total))", "Stopped (\(done) / \(total))")) }
 
     func stop(_ message: String, notify: Bool = false) {
+        BG.cancelAll()
         escKey.set(false)
         LauncherWatch.stop()
+        limitTimer?.invalidate()
+        limitTimer = nil
         runDeadline = nil
         runSegmentStart = nil
         if let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
@@ -1937,9 +2069,6 @@ final class Controller: NSObject, NSWindowDelegate {
 
     // MARK: Esc で停止
     func installKeyMonitors() {
-        if let g = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] e in
-            if e.keyCode == 53 { self?.stop(L("停止: Esc", "Stopped: Esc")) }
-        }) { keyMonitors.append(g) }
         if let l = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] e in
             if e.keyCode == 53, let self, self.state != .idle { self.stop(L("停止: Esc", "Stopped: Esc")); return nil }
             return e
